@@ -112,6 +112,20 @@ async def main():
             hall_prefix = sample.path.strip("/").split("/")[:3]
             hall_links = {u for u in links if urlsplit(u).netloc == sample.netloc and urlsplit(u).path.strip("/").split("/")[:3] == hall_prefix}
             print(f"landing_status={response.status if response else 0} rendered_links={len(links)} hall_links={len(hall_links)}")
+            for frame in page.frames:
+                try:
+                    info = await frame.evaluate("""() => ({
+                        links: [...document.querySelectorAll('a[href]')].map(e=>e.href),
+                        forms: [...document.forms].map(f=>({method:f.method, action:f.action, fields:f.elements.length})),
+                        controls: document.querySelectorAll('button,input,select').length,
+                        date_nodes: [...document.querySelectorAll('time,[datetime]')].length,
+                        event_attributes: [...document.querySelectorAll('*')].filter(e=>[...e.attributes].some(a=>/event|performance|term|date|show/i.test(a.name))).length
+                    })""")
+                    urls = [urlsplit(u) for u in info["links"]]
+                    same = [u for u in urls if u.netloc == sample.netloc]
+                    print(f"landing_frame links={len(urls)} booking_links={len(same)} numeric_paths={sum(any(p.isdecimal() for p in u.path.split('/')) for u in same)} hall_paths={sum(u.path.strip('/').split('/')[:3]==hall_prefix for u in same)} forms={len(info['forms'])} get_forms={sum(f['method']=='get' for f in info['forms'])} controls={info['controls']} date_nodes={info['date_nodes']} event_attributes={info['event_attributes']}")
+                except Exception:
+                    print("landing_frame_failed")
             print(f"landing_controls={await page.locator('button,input').count()} landing_frames={len(page.frames)}")
         phase = "hall"
         target = config["sample_url"]
