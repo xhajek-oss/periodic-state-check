@@ -127,8 +127,43 @@ async def main():
                 except Exception:
                     print("landing_frame_failed")
             print(f"landing_controls={await page.locator('button,input').count()} landing_frames={len(page.frames)}")
+        # Discover current read-only navigation targets on the rendered program.
+        phase = "program_navigation"
+        await page.goto(config["target_url"], wait_until="domcontentloaded", timeout=25000)
+        await page.wait_for_timeout(2000)
+        candidates = {}
+        for frame in page.frames:
+            entries = await frame.evaluate("""() => [...document.querySelectorAll('a[href]')].map(e=>({url:e.href,label:(e.innerText+' '+(e.title||'')+' '+(e.getAttribute('aria-label')||'')).trim()}))""")
+            for entry in entries:
+                u = urlsplit(entry["url"])
+                if u.scheme == "https" and u.netloc == sample.netloc:
+                    candidates[u.geturl()] = entry["label"]
+        prefix = sample.path.strip("/").split("/")[:3]
+        direct = [u for u in candidates if urlsplit(u).path.strip("/").split("/")[:3] == prefix]
+        print(f"program_booking_links={len(candidates)} program_hall_links={len(direct)}")
+        # Inspect candidate detail pages in a browser, not just static HTML.
+        if not direct and groups:
+            for detail_url in sorted(max(groups.values(),key=len))[:30]:
+                try:
+                    await page.goto(detail_url,wait_until="domcontentloaded",timeout=12000)
+                    body = await page.locator("body").inner_text(timeout=3000)
+                    if not any(re.search(r"\b"+re.escape(w)+r"\b",body,re.I) for w in config["keywords"]):
+                        continue
+                    for frame in page.frames:
+                        links = await frame.locator("a[href]").evaluate_all("(nodes)=>nodes.map(e=>e.href)")
+                        for link in links:
+                            u = urlsplit(link)
+                            if u.scheme=="https" and u.netloc==sample.netloc and u.path.strip("/").split("/")[:3]==prefix:
+                                direct.append(u.geturl())
+                    if direct:
+                        break
+                except Exception:
+                    counts["navigation_errors"] += 1
+        direct = list(dict.fromkeys(direct))
+        print(f"current_hall_candidates={len(direct)}")
         phase = "hall"
-        target = config["sample_url"]
+        target = direct[0] if direct else config["sample_url"]
+        print(f"using_discovered_target={int(bool(direct))}")
         if urlsplit(target).scheme != "https":
             raise ValueError()
         import re
